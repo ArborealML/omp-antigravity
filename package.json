@@ -1,0 +1,17 @@
+{
+  "name": "omp-antigravity",
+  "version": "0.1.0",
+  "description": "Local Oh My Pi extension integrating the official Google Antigravity CLI over ACP (Agent Client Protocol)",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "omp": {
+    "extensions": ["./index.mjs"]
+  },
+  "license": "MIT"
+}
