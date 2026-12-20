@@ -802,7 +802,7 @@ export default async function ompAntigravityExtension(pi, options = {}) {
 
 			stream.push({ type: "start", partial });
 
-			const { session, manager } = await resolveBoundSessionForCtx({
+			const { session, reused, resumed, manager } = await resolveBoundSessionForCtx({
 				ctx: caller.callerCtx,
 				runtime,
 				ompSessionId,
@@ -822,6 +822,7 @@ export default async function ompAntigravityExtension(pi, options = {}) {
 					maxChars: config.maxHandoffChars,
 					maxMessages: config.maxHandoffMessages,
 					includeAllPrior: rewound,
+					treatPartialAgyAsSynced: (reused || resumed) && !rewound,
 					sessionLogPath,
 				});
 				if (handoff) {

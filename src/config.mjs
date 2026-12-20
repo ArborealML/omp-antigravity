@@ -10,7 +10,10 @@ export const DEFAULT_CONFIG = Object.freeze({
 	defaultMode: "default",
 	maxConcurrentTurns: 1,
 	requestTimeoutMs: 30_000,
-	turnTimeoutMs: 600_000,
+	// 0 = no total wall-clock cap on full multi-step Antigravity turns (agy manages
+	// its own internal API/tool timeouts, while AbortSignal/Ctrl+C and subprocess
+	// exit still cancel immediately). Set a positive value (ms) to impose a hard cap.
+	turnTimeoutMs: 0,
 	maxFrameBytes: 16 * 1024 * 1024,
 	allowDelegationFromSubagents: false,
 	// Automatically prepend a bounded, clearly labeled handoff of OMP messages
@@ -101,7 +104,10 @@ export function loadConfig(configPath = getConfigPath()) {
 		defaultMode: VALID_MODES.has(parsed.defaultMode) ? parsed.defaultMode : DEFAULT_CONFIG.defaultMode,
 		maxConcurrentTurns: clampInt(parsed.maxConcurrentTurns, 1, 4, DEFAULT_CONFIG.maxConcurrentTurns),
 		requestTimeoutMs: clampInt(parsed.requestTimeoutMs, 1_000, 300_000, DEFAULT_CONFIG.requestTimeoutMs),
-		turnTimeoutMs: clampInt(parsed.turnTimeoutMs, 5_000, 3_600_000, DEFAULT_CONFIG.turnTimeoutMs),
+		turnTimeoutMs:
+			typeof parsed.turnTimeoutMs === "number" && Number.isFinite(parsed.turnTimeoutMs) && parsed.turnTimeoutMs <= 0
+				? 0
+				: clampInt(parsed.turnTimeoutMs, 5_000, 86_400_000, DEFAULT_CONFIG.turnTimeoutMs),
 		maxFrameBytes: clampInt(parsed.maxFrameBytes, 64 * 1024, 64 * 1024 * 1024, DEFAULT_CONFIG.maxFrameBytes),
 		handoffContext: typeof parsed.handoffContext === "boolean" ? parsed.handoffContext : DEFAULT_CONFIG.handoffContext,
 		maxHandoffChars: clampInt(parsed.maxHandoffChars, 1_000, 200_000, DEFAULT_CONFIG.maxHandoffChars),

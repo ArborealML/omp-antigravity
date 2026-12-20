@@ -77,6 +77,19 @@ function extractText(content) {
 		.join("\n");
 }
 
+function hasNonEmptyAssistantContent(msg) {
+	const content = msg?.content;
+	if (typeof content === "string") return content.trim().length > 0;
+	if (!Array.isArray(content)) return false;
+	return content.some((b) => {
+		if (!b || typeof b !== "object") return false;
+		if (b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) return true;
+		if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim().length > 0) return true;
+		if (b.type === "toolCall" && typeof b.name === "string" && b.name.trim().length > 0) return true;
+		return false;
+	});
+}
+
 function truncateMiddle(text, maxChars) {
 	if (text.length <= maxChars) return text;
 	const keepHead = Math.floor(maxChars * 0.65);
@@ -101,6 +114,7 @@ function truncateMiddle(text, maxChars) {
  * @param {number} [opts.maxMessages]
  * @param {number} [opts.maxPerMessageChars]
  * @param {boolean} [opts.includeAllPrior=false] Include all kept prior turns (including prior agy turns), e.g. after a rewind starts a fresh ACP session.
+ * @param {boolean} [opts.treatPartialAgyAsSynced=false] Treat a prior interrupted/errored `agy` turn that already produced output as synced (when reusing/resuming the same ACP session).
  * @param {string} [opts.sessionLogPath] Optional absolute path to the full OMP JSONL session log so Antigravity can inspect omitted/truncated turns on demand.
  * @returns {{ text: string, includedCount: number, omittedCount: number, truncated: boolean } | null}
  */
@@ -111,6 +125,7 @@ export function buildHandoffPrefix(messages, opts = {}) {
 	const maxMessages = opts.maxMessages ?? DEFAULT_MAX_MESSAGES;
 	const maxPerMessageChars = opts.maxPerMessageChars ?? DEFAULT_MAX_PER_MESSAGE_CHARS;
 	const includeAllPrior = opts.includeAllPrior === true;
+	const treatPartialAgyAsSynced = opts.treatPartialAgyAsSynced === true;
 	const sessionLogPath =
 		typeof opts.sessionLogPath === "string" && opts.sessionLogPath.trim() ? opts.sessionLogPath.trim() : "";
 
@@ -123,18 +138,18 @@ export function buildHandoffPrefix(messages, opts = {}) {
 	}
 	if (lastUserIdx <= 0) return null;
 
-	// Find the most recent completed assistant message from Antigravity before lastUserIdx
+	// Find the most recent synced assistant message from Antigravity before lastUserIdx
 	// (unless includeAllPrior is set, e.g. when a rewind created a fresh ACP session).
+	// When reusing/resuming the same ACP session, an interrupted/errored agy turn that
+	// already produced output already delivered prior context to Antigravity, so don't
+	// re-inject the pre-turn handoff block.
 	let startIdx = 0;
 	if (!includeAllPrior) {
 		for (let i = lastUserIdx - 1; i >= 0; i--) {
 			const m = messages[i];
-			if (
-				m?.role === "assistant" &&
-				m.provider === providerId &&
-				m.stopReason !== "aborted" &&
-				m.stopReason !== "error"
-			) {
+			if (m?.role !== "assistant" || m.provider !== providerId) continue;
+			const completed = m.stopReason !== "aborted" && m.stopReason !== "error";
+			if (completed || (treatPartialAgyAsSynced && hasNonEmptyAssistantContent(m))) {
 				startIdx = i + 1;
 				break;
 			}

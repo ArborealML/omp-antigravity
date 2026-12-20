@@ -82,7 +82,7 @@ Create `~/.omp/agent/antigravity.json` (non-secret settings only; override path 
   "defaultMode": "default",
   "maxConcurrentTurns": 1,
   "requestTimeoutMs": 30000,
-  "turnTimeoutMs": 600000,
+  "turnTimeoutMs": 0,
   "maxFrameBytes": 16777216,
   "allowDelegationFromSubagents": false,
   "handoffContext": true,
@@ -183,7 +183,7 @@ Restart OMP (or run `/reload`).
 
 ## Tests & limitations
 
-Run the deterministic mock test suite (36 tests, zero network calls):
+Run the deterministic mock test suite (38 tests, zero network calls):
 
 ```bash
 npm test

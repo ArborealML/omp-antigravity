@@ -364,6 +364,52 @@ describe("buildHandoffPrefix", () => {
 		assert.ok(handoff.text.includes("four"));
 		assert.ok(!handoff.text.includes("one aaaa"));
 	});
+
+	it("treats a partial interrupted/errored agy turn as synced on reused ACP sessions while still handing off empty failed turns", () => {
+		const partialInterrupted = [
+			{ role: "user", content: "earlier codex question" },
+			{ role: "assistant", provider: "openai", model: "gpt-6.2-sol", stopReason: "stop", content: [{ type: "text", text: "codex did step 1" }] },
+			{ role: "user", content: "continue" },
+			{
+				role: "assistant",
+				provider: "agy",
+				model: "gemini-4-neon",
+				stopReason: "error",
+				content: [{ type: "text", text: "Ran 122 steps before stopping" }],
+			},
+			{ role: "user", content: "keep going" },
+		];
+		// Reused/resumed ACP session already saw the pre-turn handoff + partial progress: no redundant handoff.
+		assert.equal(buildHandoffPrefix(partialInterrupted, { treatPartialAgyAsSynced: true }), null);
+		// Fresh ACP session (not reused/resumed) still gets the prior non-agy handoff.
+		const fresh = buildHandoffPrefix(partialInterrupted, { treatPartialAgyAsSynced: false });
+		assert.ok(fresh);
+		assert.match(fresh.text, /codex did step 1/);
+
+		// If an agy turn failed before emitting any content, still hand off prior non-agy context even on reuse.
+		const emptyFailed = [
+			{ role: "user", content: "earlier codex question" },
+			{ role: "assistant", provider: "openai", model: "gpt-6.2-sol", stopReason: "stop", content: [{ type: "text", text: "codex did step 1" }] },
+			{ role: "user", content: "continue" },
+			{ role: "assistant", provider: "agy", model: "gemini-4-neon", stopReason: "error", content: [] },
+			{ role: "user", content: "retry" },
+		];
+		const retryHandoff = buildHandoffPrefix(emptyFailed, { treatPartialAgyAsSynced: true });
+		assert.ok(retryHandoff);
+		assert.match(retryHandoff.text, /codex did step 1/);
+
+		// Non-agy messages occurring AFTER the partial agy turn ARE handed off, without repeating older pre-agy ones.
+		const newerOther = [
+			...partialInterrupted.slice(0, 4),
+			{ role: "user", content: "quick codex check" },
+			{ role: "assistant", provider: "openai", model: "gpt-6.2-sol", stopReason: "stop", content: [{ type: "text", text: "codex checked build" }] },
+			{ role: "user", content: "back to agy" },
+		];
+		const deltaHandoff = buildHandoffPrefix(newerOther, { treatPartialAgyAsSynced: true });
+		assert.ok(deltaHandoff);
+		assert.match(deltaHandoff.text, /codex checked build/);
+		assert.ok(!deltaHandoff.text.includes("codex did step 1"));
+	});
 });
 
 describe("OMP approval reviewer", () => {
@@ -2573,6 +2619,56 @@ describe("Inline session-log activity stream, live ACP steering, rewind detectio
 			});
 			assert.equal(receivedSignal, ac.signal);
 			assert.equal(receivedSignal.aborted, true);
+		} finally {
+			await mgr.dispose();
+		}
+	});
+
+	it("disables wall-clock turn timeouts by default (turnTimeoutMs: 0), allows 0 or positive caps in config, and still honors AbortSignal", async () => {
+		assert.equal(DEFAULT_CONFIG.turnTimeoutMs, 0);
+
+		const tmpDir = mkdtempSync(join(tmpdir(), "omp-agy-cfg-"));
+		try {
+			const missingCfg = loadConfig(join(tmpDir, "missing.json"));
+			assert.equal(missingCfg.turnTimeoutMs, 0);
+
+			const zeroPath = join(tmpDir, "zero.json");
+			writeFileSync(zeroPath, JSON.stringify({ turnTimeoutMs: 0 }), "utf8");
+			assert.equal(loadConfig(zeroPath).turnTimeoutMs, 0);
+
+			const negPath = join(tmpDir, "neg.json");
+			writeFileSync(negPath, JSON.stringify({ turnTimeoutMs: -1 }), "utf8");
+			assert.equal(loadConfig(negPath).turnTimeoutMs, 0);
+
+			const posPath = join(tmpDir, "pos.json");
+			writeFileSync(posPath, JSON.stringify({ turnTimeoutMs: 900_000 }), "utf8");
+			assert.equal(loadConfig(posPath).turnTimeoutMs, 900_000);
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
+
+		// With turnTimeoutMs: 0 (default) and a tiny requestTimeoutMs, a turn that outlasts
+		// requestTimeoutMs must NOT time out, while AbortSignal still cancels immediately.
+		const { mgr } = createTestManager({
+			config: { requestTimeoutMs: 1_000, turnTimeoutMs: 0 },
+		});
+		try {
+			const s = await mgr.createSession({ cwd: "/tmp" });
+			const ac = new AbortController();
+			const slowTurn = mgr.prompt(s.sessionId, [{ type: "text", text: "TRIGGER_SLOW_CANCEL" }], {
+				signal: ac.signal,
+			});
+			// Let it run well past a short window without timing out, then abort cleanly.
+			await new Promise((r) => setTimeout(r, 150));
+			assert.equal(mgr.isTurnActive(s.sessionId), true);
+			ac.abort();
+			await assert.rejects(
+				() => slowTurn,
+				(e) => {
+					assert.equal(e.kind, "cancelled");
+					return true;
+				},
+			);
 		} finally {
 			await mgr.dispose();
 		}
